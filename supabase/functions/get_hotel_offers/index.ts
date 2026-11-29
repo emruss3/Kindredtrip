@@ -1,4 +1,5 @@
-// get_hotel_offers v6 — adds room_parts (per-room breakdown of multi-room offers)
+// get_hotel_offers v7 — adds `location` (resort + arrival airport coordinates for the map)
+// v6 — adds room_parts (per-room breakdown of multi-room offers)
 //
 // Based on the deployed v5 source (hotelImages + pricing_settling keyed on
 // hotel_supplier). v6 only adds `room_parts`, read from
@@ -9,7 +10,7 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const VERSION = "get_hotel_offers_v6_room_parts";
+const VERSION = "get_hotel_offers_v7_location";
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 24;
 
@@ -63,7 +64,7 @@ serve(async (req) => {
     const sb = createClient(supabaseUrl, serviceRoleKey);
 
     const offersP = sb.from("hotel_rate_offers").select(`offer_id, package_id, room_name, mapped_room_id, board_type, board_name, is_all_inclusive, refundable, refundable_tag, max_occupancy, adult_count, child_count, total_price, per_night, currency, cancellation_deadline, perks, has_promotions, supplier, room_parts:raw_offer->_room_parts`).eq("package_id", package_id).order("total_price", { ascending: true }).limit(MAX_LIMIT);
-    const pkgP = sb.from("packages").select("resort_id, hotel_supplier").eq("package_id", package_id).maybeSingle();
+    const pkgP = sb.from("packages").select("resort_id, hotel_supplier, dest_airport_iata").eq("package_id", package_id).maybeSingle();
 
     const [{ data, error }, { data: pkgRow, error: pkgErr }] = await Promise.all([offersP, pkgP]);
     if (error) throw error;
@@ -72,9 +73,10 @@ serve(async (req) => {
     let resort: any = null;
     let catalogRooms: CatalogRoom[] = [];
     let hotelImages: any[] = [];
+    let location: any = null;
     if (pkgRow?.resort_id) {
       const [{ data: resortRow }, { data: rooms }] = await Promise.all([
-        sb.from("resorts").select("resort_id, resort_name, liteapi_description, liteapi_important_info, liteapi_checkin_time, liteapi_checkout_time, liteapi_policies, cap_raw_detail").eq("resort_id", pkgRow.resort_id).maybeSingle(),
+        sb.from("resorts").select("resort_id, resort_name, liteapi_description, liteapi_important_info, liteapi_checkin_time, liteapi_checkout_time, liteapi_policies, cap_raw_detail, latitude, longitude").eq("resort_id", pkgRow.resort_id).maybeSingle(),
         sb.from("resort_rooms").select("room_id, room_name, description, room_size_sqm, bed_types, bed_relation, max_adults, max_children, max_occupancy, room_amenities, views, photos").eq("resort_id", pkgRow.resort_id).order("max_occupancy", { ascending: false, nullsFirst: false }),
       ]);
       if (resortRow) {
@@ -84,7 +86,22 @@ serve(async (req) => {
             .map((img: any) => ({ url: img?.url ?? img?.urlHd ?? null, hd_url: img?.urlHd ?? img?.url ?? null }))
             .filter((p: any) => p.url || p.hd_url);
         }
+        // Map: resort coordinates (fall back to the partner detail), plus the
+        // package's arrival airport from the airports table.
+        const num = (v: any) => { const n = Number(v); return Number.isFinite(n) && n !== 0 ? n : null; };
+        const lat = num(resortRow.latitude) ?? num(raw?.location?.latitude);
+        const lng = num(resortRow.longitude) ?? num(raw?.location?.longitude);
+        if (lat != null && lng != null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+          location = { lat, lng, address: raw?.address ?? null, city: raw?.city ?? null, airport: null };
+          if (pkgRow.dest_airport_iata) {
+            const { data: ap } = await sb.from("airports").select("iata_code, airport_name, lat, lng").eq("iata_code", pkgRow.dest_airport_iata).maybeSingle();
+            const alat = num(ap?.lat), alng = num(ap?.lng);
+            if (ap && alat != null && alng != null) location.airport = { iata: ap.iata_code, name: ap.airport_name, lat: alat, lng: alng };
+          }
+        }
         delete resortRow.cap_raw_detail;
+        delete resortRow.latitude;
+        delete resortRow.longitude;
       }
       resort = resortRow ?? null;
       catalogRooms = (rooms ?? []) as CatalogRoom[];
@@ -134,6 +151,7 @@ serve(async (req) => {
       count: deduped.length, offers: deduped,
       resort, catalog_rooms: catalogRooms,
       hotel_images: hotelImages,
+      location,
       pricing_settling: pricingSettling,
       match_stats: matchStats,
     }), { status: 200, headers });
