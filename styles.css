@@ -9779,3 +9779,25 @@ button.flex-cell:hover { border-color: var(--ink-3); }
 .trip-resort-desc-p p:last-child { margin-bottom: 0; }
 .trip-resort-desc-p ul, .trip-resort-desc-p ol { margin: 0 0 10px; padding-left: 20px; }
 .trip-resort-desc-p strong, .trip-resort-desc-p b { color: var(--ink); }
+
+/* ---- Result-card photo flipping (arrows + counter; swipe on touch) ---- */
+.hero-card-photo { position: relative; }
+.card-photo-nav {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 34px; height: 34px; border-radius: 50%; border: 0;
+  background: rgba(255, 255, 255, 0.92); color: var(--ink); box-shadow: 0 1px 4px rgba(13, 43, 69, 0.25);
+  font-size: 22px; line-height: 1; display: flex; align-items: center; justify-content: center;
+  cursor: pointer; opacity: 0; transition: opacity .15s ease; padding: 0 0 2px;
+}
+.card-photo-nav.prev { left: 10px; }
+.card-photo-nav.next { right: 10px; }
+.card-photo-nav:focus-visible { opacity: 1; outline: 2px solid var(--ink); outline-offset: 2px; }
+.card-photo:hover .card-photo-nav, .hero-card-photo:hover .card-photo-nav { opacity: 1; }
+.card-photo-count {
+  position: absolute; right: 10px; bottom: 10px; z-index: 2;
+  background: rgba(13, 43, 69, 0.72); color: #fff; font-size: 11px; font-weight: 600;
+  padding: 2px 8px; border-radius: 999px; pointer-events: none;
+}
+@media (hover: none) {
+  .card-photo-nav { opacity: 1; width: 30px; height: 30px; font-size: 20px; }
+}

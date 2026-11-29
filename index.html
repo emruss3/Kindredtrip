@@ -60,7 +60,7 @@
 <link rel="preload" as="image" fetchpriority="high" media="(max-width: 720px)"
       href="https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=70" />
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=DM+Sans:wght@400;500;600;700&family=Caveat:wght@600&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=20261117-rooms-flex" />
+<link rel="stylesheet" href="/styles.css?v=20261129-card-photos" />
 <meta name="kt-build" content="20260520-score-retune" />
 
 <!-- Structured data -->
@@ -899,6 +899,78 @@
     const id = PHOTO_POOL[hashStr(seed) % PHOTO_POOL.length];
     return `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=${w}&q=75`;
   }
+
+  // ---- Result-card photo flipping ----
+  // Cards show one photo at a time; arrows (and swipe on touch) step through
+  // the resort's own photos. The current index is kept per package so a
+  // re-render while prices load doesn't snap back to the first photo.
+  const CARD_PHOTO_MAX = 12;
+  const cardPhotoIdx = new Map();
+  function resortPhotoCount(r) {
+    const lite = Array.isArray(r?.liteapi_hotel_photos) ? r.liteapi_hotel_photos.filter((u) => typeof u === "string" && u).length : 0;
+    const refs = Array.isArray(r?.photo_refs) ? r.photo_refs.length : 0;
+    return Math.min(CARD_PHOTO_MAX, lite > 0 ? lite : refs);
+  }
+  function cardPhotoArgs(p) {
+    const r = p.resorts || {};
+    return { resort_id: p.resort_id, resort_name: r.resort_name, photo_refs: r.photo_refs, liteapi_hotel_photos: r.liteapi_hotel_photos };
+  }
+  // Current photo URL for a card (respects the remembered index).
+  function cardPhotoUrl(p, w) {
+    const n = resortPhotoCount(p.resorts || {});
+    const idx = n > 1 ? (cardPhotoIdx.get(p.package_id) || 0) % n : 0;
+    return photoForResort(cardPhotoArgs(p), w, idx);
+  }
+  function cardPhotoNav(p) {
+    const n = resortPhotoCount(p.resorts || {});
+    if (n < 2) return "";
+    const idx = (cardPhotoIdx.get(p.package_id) || 0) % n;
+    const id = String(p.package_id).replace(/'/g, "&apos;");
+    return `
+      <button type="button" class="card-photo-nav prev" aria-label="Previous photo" onclick="flipCardPhoto(event, '${id}', -1)">‹</button>
+      <button type="button" class="card-photo-nav next" aria-label="Next photo" onclick="flipCardPhoto(event, '${id}', 1)">›</button>
+      <span class="card-photo-count" aria-live="polite">${idx + 1} / ${n}</span>`;
+  }
+  function flipCardPhoto(ev, packageId, dir) {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    const p = allPackages.find((x) => x.package_id === packageId);
+    if (!p) return;
+    const n = resortPhotoCount(p.resorts || {});
+    if (n < 2) return;
+    const idx = (((cardPhotoIdx.get(packageId) || 0) + dir) % n + n) % n;
+    cardPhotoIdx.set(packageId, idx);
+    const btn = ev && ev.target && ev.target.closest ? ev.target : null;
+    const box = btn ? btn.closest(".card-photo, .hero-card-photo") : null;
+    if (!box) return;
+    const img = box.querySelector("img");
+    const w = box.classList.contains("hero-card-photo") ? 1200 : 600;
+    if (img) img.src = photoForResort(cardPhotoArgs(p), w, idx);
+    const count = box.querySelector(".card-photo-count");
+    if (count) count.textContent = `${idx + 1} / ${n}`;
+    // Warm the next photo so the following tap is instant.
+    try { const pre = new Image(); pre.src = photoForResort(cardPhotoArgs(p), w, (idx + dir + n) % n); } catch (_) {}
+  }
+  window.flipCardPhoto = flipCardPhoto;
+  // Swipe on touch screens: a mostly-horizontal swipe over a card photo
+  // flips it instead of opening the trip.
+  (function bindCardPhotoSwipe() {
+    let sx = 0, sy = 0, box = null;
+    document.addEventListener("touchstart", (e) => {
+      box = e.target.closest && e.target.closest(".card-photo, .hero-card-photo");
+      if (!box || !e.touches[0]) return;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+    }, { passive: true });
+    document.addEventListener("touchend", (e) => {
+      if (!box || !e.changedTouches[0]) return;
+      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+      const nav = box.querySelector(dx < 0 ? ".card-photo-nav.next" : ".card-photo-nav.prev");
+      box = null;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5 && nav) {
+        e.preventDefault();
+        nav.click();
+      }
+    });
+  })();
 
   // Default check-in/out: ~90 days out, 7 nights
   (function setDefaultDates() {
@@ -4857,7 +4929,7 @@
   // CTAs — just resort context and a "finding live prices…" state.
   function renderPendingCard(p) {
     const r = p.resorts || {};
-    const photoUrl = photoForResort({ resort_id: p.resort_id, resort_name: r.resort_name, photo_refs: r.photo_refs, liteapi_hotel_photos: r.liteapi_hotel_photos }, 600);
+    const photoUrl = cardPhotoUrl(p, 600);
     const stars = Math.round(Number(r.cap_star_rating ?? p.highlights?.star_rating ?? 0));
     const signals = [];
     const r5 = ratingTo5(r.avg_user_rating);
@@ -4873,8 +4945,9 @@
     return `
       <article class="card card-pending" aria-busy="true">
         <div class="card-photo">
-          <img src="${photoUrl}" alt="${escapeHtml(r.country || "Caribbean")}" loading="lazy" />
+          <img src="${photoUrl}" alt="${escapeHtml(r.resort_name || r.country || "Caribbean")}" loading="lazy" />
           <div class="card-photo-tag">${escapeHtml(r.country || "Caribbean")}</div>
+          ${cardPhotoNav(p)}
         </div>
         <div class="card-body">
           <div class="card-title-row">
@@ -4931,14 +5004,15 @@
 
     const isLiveCard = p.flight_supplier === "liteapi" && p.hotel_supplier === "liteapi";
     const delta = budgetDelta(p);
-    const photoUrl = photoForResort({ resort_id: p.resort_id, resort_name: r.resort_name, photo_refs: r.photo_refs, liteapi_hotel_photos: r.liteapi_hotel_photos }, 600);
+    const photoUrl = cardPhotoUrl(p, 600);
     const isCompared = compareSet.has(p.package_id);
 
     return `
       <article class="card${isCompared ? " is-compared" : ""}" onclick="openResortModal('${p.package_id}')">
         <div class="card-photo">
-          <img src="${photoUrl}" alt="${escapeHtml(r.country || "Caribbean")}" loading="lazy" />
+          <img src="${photoUrl}" alt="${escapeHtml(r.resort_name || r.country || "Caribbean")}" loading="lazy" />
           <div class="card-photo-tag">${escapeHtml(r.country || "Caribbean")}</div>
+          ${cardPhotoNav(p)}
         </div>
         <div class="card-body">
           <div class="card-title-row">
@@ -4987,7 +5061,7 @@
     const fit = familyFitInfo(p);
     const tripScore = p._tripScore ?? Math.round(compositeScore(p, [p]));
     const tripLabel = tripScoreLabel(tripScore);
-    const photoUrl = photoForResort({ resort_id: p.resort_id, resort_name: r.resort_name, photo_refs: r.photo_refs, liteapi_hotel_photos: r.liteapi_hotel_photos }, 1200);
+    const photoUrl = cardPhotoUrl(p, 1200);
     const isLive = p.flight_supplier === "liteapi" && p.hotel_supplier === "liteapi";
     const delta = budgetDelta(p);
     const eyebrow = rankBadge?.label || "Best overall for your family";
@@ -5015,6 +5089,7 @@
           <img src="${photoUrl}" alt="${escapeHtml(r.resort_name || r.country || "Caribbean")}" loading="lazy" />
           <span class="hero-card-eyebrow">★ ${escapeHtml(eyebrow)}</span>
           <span class="hero-card-tag">${escapeHtml(r.country || "Caribbean")}</span>
+          ${cardPhotoNav(p)}
         </div>
         <div class="hero-card-body">
           <div class="hero-card-info">
