@@ -9803,3 +9803,33 @@ button.flex-cell:hover { border-color: var(--ink-3); }
 }
 .mr-room-meta { font-size: 13px; color: var(--ink-2); }
 .mr-room-main .rv-beds, .mr-room-main .rv-bed-chips { margin: 0; }
+
+/* ---- Bigger room photos + click to open the full-screen viewer ---- */
+.mr-room-media { width: 220px; }
+.mr-room-media .mr-room-photo { width: 220px; height: 165px; border-radius: 10px; }
+.mr-room-media-empty { height: 165px; }
+.mr-thumbs .rv-thumb { width: 38px; height: 28px; }
+.mr-photo-open, .room-v2-photo-open {
+  position: relative; display: block; padding: 0; border: 0; background: none; cursor: zoom-in;
+  border-radius: 10px; overflow: hidden;
+}
+.room-v2-photo-open { flex: 1 1 auto; width: 100%; border-radius: 0; min-height: 200px; }
+.room-v2-photo-open > img { width: 100%; height: 100%; object-fit: cover; display: block; position: absolute; inset: 0; }
+.photo-open-badge {
+  position: absolute; right: 8px; bottom: 8px; background: rgba(13, 43, 69, 0.75); color: #fff;
+  font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; pointer-events: none;
+}
+.mr-photo-open:hover .mr-room-photo, .room-v2-photo-open:hover img { filter: brightness(1.05); }
+.mr-photo-open:focus-visible, .room-v2-photo-open:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* Viewer sits above the trip page and the date picker. */
+.room-photo-lightbox { z-index: 1300; }
+.room-photo-lightbox .rpl-counter { color: #fff; }
+@media (max-width: 640px) {
+  .mr-room-media, .mr-room-media .mr-room-photo { width: 100%; }
+  .mr-room-media .mr-room-photo { height: 200px; }
+  .room-photo-lightbox { padding: 16px 8px; }
+  .room-photo-lightbox .rpl-prev { left: 6px; }
+  .room-photo-lightbox .rpl-next { right: 6px; }
+}
+/* Scale photos up to the viewer (partner room photos are often small). */
+.room-photo-lightbox .rpl-img { width: min(1200px, 100%); height: auto; max-height: calc(100vh - 96px); object-fit: contain; }

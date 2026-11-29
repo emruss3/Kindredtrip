@@ -60,7 +60,7 @@
 <link rel="preload" as="image" fetchpriority="high" media="(max-width: 720px)"
       href="https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=70" />
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=DM+Sans:wght@400;500;600;700&family=Caveat:wght@600&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=20261129-room-details" />
+<link rel="stylesheet" href="/styles.css?v=20261129-room-viewer" />
 <meta name="kt-build" content="20260520-score-retune" />
 
 <!-- Structured data -->
@@ -7302,6 +7302,9 @@
       }
     }
     const photo = groupPhotos[0] || null;
+    const comboForCaption = window.KTRoomSplit ? window.KTRoomSplit.parseComboName(g.name) : null;
+    roomGroupGallery.set(g.key, { photos: groupPhotos, mainId: `rv-main-${g.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+      name: comboForCaption ? comboForCaption.types.join(" + ") : (g.name || "Room") });
     const photoStripKey = g.key.replace(/[^a-zA-Z0-9_-]/g, "_");
     const mainImgId = `rv-main-${photoStripKey}`;
     const thumbStrip = groupPhotos.length > 1
@@ -7413,7 +7416,7 @@
     return `
       <article class="room-v2-card${isBookable ? "" : " room-v2-unavailable"}" data-match-path="${escapeHtml(matchPath)}" data-group-key="${escapeHtml(g.key)}">
         <div class="room-v2-photo">
-          ${photo ? `<img id="${mainImgId}" src="${escapeHtml(photo)}" alt="${escapeHtml(g.name || "Room")}" loading="lazy" />` : `<div class="room-v2-photo-empty"></div>`}
+          ${photo ? `<button type="button" class="room-v2-photo-open" onclick="openRoomGroupPhotos('${escapeHtml(g.key).replace(/'/g, "&apos;")}')" aria-label="View ${groupPhotos.length} photo${groupPhotos.length === 1 ? "" : "s"} of ${escapeHtml(g.name || "this room")}"><img id="${mainImgId}" src="${escapeHtml(photo)}" alt="${escapeHtml(g.name || "Room")}" loading="lazy" /><span class="photo-open-badge" aria-hidden="true">⤢ ${groupPhotos.length}</span></button>` : `<div class="room-v2-photo-empty"></div>`}
           ${thumbStrip}
         </div>
         <div class="room-v2-main">
@@ -7517,7 +7520,10 @@
       const mainId = `mr-photo-${k}`;
       const photoHtml = photos.length
         ? `<div class="mr-room-media">
-            <img id="${mainId}" class="mr-room-photo" src="${escapeHtml(photos[0])}" alt="${escapeHtml(cur.name)}" loading="lazy" />
+            <button type="button" class="mr-photo-open" onclick="openMultiRoomPhotos(${k})" aria-label="View ${photos.length} photo${photos.length === 1 ? "" : "s"} of ${escapeHtml(cur.name)}">
+              <img id="${mainId}" class="mr-room-photo" src="${escapeHtml(photos[0])}" alt="${escapeHtml(cur.name)}" loading="lazy" />
+              <span class="photo-open-badge" aria-hidden="true">⤢ ${photos.length}</span>
+            </button>
             ${photos.length > 1 ? `<div class="rv-thumbs mr-thumbs" data-main-id="${mainId}">${
               photos.slice(0, 5).map((u, i) => `<button type="button" class="rv-thumb${i === 0 ? " active" : ""}" data-src="${escapeHtml(u)}" aria-label="Photo ${i + 1} of ${escapeHtml(cur.name)}"><img src="${escapeHtml(u)}" alt="" loading="lazy" /></button>`).join("")
             }</div>` : ""}
@@ -8395,27 +8401,75 @@
   }
   window.openRoomPhotoLightbox = openRoomPhotoLightbox;
 
-  function showRoomPhotoLightbox(photos, startIdx) {
-    let idx = Math.max(0, Math.min(startIdx | 0, photos.length - 1));
+  function showRoomPhotoLightbox(photos, startIdx, caption) {
+    if (!Array.isArray(photos) || !photos.length) return;
+    const n = photos.length;
+    let idx = Math.max(0, Math.min(startIdx | 0, n - 1));
     const existing = document.getElementById("room-photo-lightbox");
     if (existing) existing.remove();
     const overlay = document.createElement("div");
     overlay.id = "room-photo-lightbox";
     overlay.className = "room-photo-lightbox";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-label", caption ? `${caption} photos` : "Room photos");
+    const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey, true); };
+    const go = (d) => { idx = (idx + d + n) % n; render(); };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.stopPropagation(); close(); }
+      else if (e.key === "ArrowLeft" && n > 1) { e.preventDefault(); go(-1); }
+      else if (e.key === "ArrowRight" && n > 1) { e.preventDefault(); go(1); }
+    };
     const render = () => {
       overlay.innerHTML = `
-        <button type="button" class="rpl-close" aria-label="Close" onclick="this.closest('.room-photo-lightbox').remove()">×</button>
-        <button type="button" class="rpl-prev" aria-label="Previous photo" ${idx === 0 ? "disabled" : ""}>‹</button>
-        <img class="rpl-img" src="${escapeHtml(photos[idx])}" alt="" />
-        <button type="button" class="rpl-next" aria-label="Next photo" ${idx === photos.length - 1 ? "disabled" : ""}>›</button>
-        <div class="rpl-counter">${idx + 1} / ${photos.length}</div>`;
-      overlay.querySelector(".rpl-prev")?.addEventListener("click", () => { idx = Math.max(0, idx - 1); render(); });
-      overlay.querySelector(".rpl-next")?.addEventListener("click", () => { idx = Math.min(photos.length - 1, idx + 1); render(); });
+        <button type="button" class="rpl-close" aria-label="Close">×</button>
+        ${n > 1 ? `<button type="button" class="rpl-prev" aria-label="Previous photo">‹</button>` : ""}
+        <img class="rpl-img" src="${escapeHtml(photos[idx])}" alt="${escapeHtml(caption || "Room photo")}" />
+        ${n > 1 ? `<button type="button" class="rpl-next" aria-label="Next photo">›</button>` : ""}
+        <div class="rpl-counter">${caption ? `${escapeHtml(caption)} · ` : ""}${idx + 1} / ${n}</div>`;
+      overlay.querySelector(".rpl-close").addEventListener("click", close);
+      overlay.querySelector(".rpl-prev")?.addEventListener("click", () => go(-1));
+      overlay.querySelector(".rpl-next")?.addEventListener("click", () => go(1));
+      // Warm the next photo.
+      if (n > 1) { try { const pre = new Image(); pre.src = photos[(idx + 1) % n]; } catch (_) {} }
     };
     render();
-    overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+    let sx = 0, sy = 0;
+    overlay.addEventListener("touchstart", (e) => { if (e.touches[0]) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } }, { passive: true });
+    overlay.addEventListener("touchend", (e) => {
+      const t = e.changedTouches[0]; if (!t || n < 2) return;
+      const dx = t.clientX - sx, dy = t.clientY - sy;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+    });
+    document.addEventListener("keydown", onKey, true);
     document.body.appendChild(overlay);
+    overlay.querySelector(".rpl-close").focus();
   }
+  window.showRoomPhotoLightbox = showRoomPhotoLightbox;
+
+  // Open the viewer on the photo currently shown in a card's main image.
+  function startIndexFor(photos, mainImgId) {
+    const main = mainImgId ? document.getElementById(mainImgId) : null;
+    const i = main ? photos.indexOf(main.getAttribute("src")) : -1;
+    return i >= 0 ? i : 0;
+  }
+  // Multi-room row k: the picked room type's catalog photos.
+  function openMultiRoomPhotos(k) {
+    const rooms = window.KTRoomSplit.buildRoomOptions(currentModalRooms);
+    const cur = rooms[k] && currentModalRoomPicks ? window.KTRoomSplit.optionFor(rooms[k], currentModalRoomPicks[k]) : null;
+    if (!cur) return;
+    const photos = multiRoomPhotos(cur);
+    showRoomPhotoLightbox(photos, startIndexFor(photos, `mr-photo-${k}`), cur.name);
+  }
+  window.openMultiRoomPhotos = openMultiRoomPhotos;
+  // Single-room cards: photos collected at render time, keyed by group.
+  const roomGroupGallery = new Map();
+  function openRoomGroupPhotos(key) {
+    const entry = roomGroupGallery.get(key);
+    if (!entry) return;
+    showRoomPhotoLightbox(entry.photos, startIndexFor(entry.photos, entry.mainId), entry.name);
+  }
+  window.openRoomGroupPhotos = openRoomGroupPhotos;
 
   // Render a single rate variant as an inline sub-row under the room.
   function renderRateVariantRow(v, parentOfferId) {
