@@ -2553,7 +2553,18 @@ function comparePage(a, b) {
 
   const altFor = (r, other) => (byCountry.get(r.country) || [])
     .filter((s) => s.resort_id !== r.resort_id && s.resort_id !== other.resort_id && familyEligible(s))
-    .sort(byScore).slice(0, 3);
+    .sort(byScore).slice(0, 6);
+  // Alternate between the two resorts' countries, never list a resort twice
+  // (same-country pairs used to repeat the same three), cap at six.
+  const alternatives = (() => {
+    const la = altFor(a, b), lb = altFor(b, a), seen = new Set(), out = [];
+    for (let i = 0; i < Math.max(la.length, lb.length) && out.length < 6; i++) {
+      for (const s of [la[i], lb[i]]) {
+        if (s && !seen.has(s.resort_id) && out.length < 6) { seen.add(s.resort_id); out.push(s); }
+      }
+    }
+    return out;
+  })();
 
   // Room fit: hotel-published rooms first (named, caps kept separate, source +
   // date), then what our partner can actually price. Rooms the hotel confirms
@@ -2622,7 +2633,7 @@ ${searchWidget({
 
 <h2>Similar alternatives</h2>
 <ul class="seo-link-grid">
-${[...altFor(a, b), ...altFor(b, a)].map((s) => `<li><a href="${resortPath(s)}">${esc(displayName(s))}</a><span class="seo-link-meta">${esc(s.country)}</span></li>`).join("")}
+${alternatives.map((s) => `<li><a href="${resortPath(s)}">${esc(displayName(s))}</a><span class="seo-link-meta">${esc(s.country)}</span></li>`).join("")}
 </ul>
 
 <h2>FAQ</h2>
