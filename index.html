@@ -60,7 +60,7 @@
 <link rel="preload" as="image" fetchpriority="high" media="(max-width: 720px)"
       href="https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=70" />
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=DM+Sans:wght@400;500;600;700&family=Caveat:wght@600&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=20261129-card-photos" />
+<link rel="stylesheet" href="/styles.css?v=20261129-room-details" />
 <meta name="kt-build" content="20260520-score-retune" />
 
 <!-- Structured data -->
@@ -7492,8 +7492,11 @@
 
   // Room-level photos from the hotel's room catalog (id match, else an
   // exact name match — see KTRoomSplit.matchCatalogRoom).
+  function multiRoomCatalog(opt) {
+    return window.KTRoomSplit.matchCatalogRoom(currentModalCatalogRooms, opt);
+  }
   function multiRoomPhotos(opt) {
-    const cat = window.KTRoomSplit.matchCatalogRoom(currentModalCatalogRooms, opt);
+    const cat = multiRoomCatalog(opt);
     return cat ? catalogPhotoUrls(cat) : [];
   }
 
@@ -7548,6 +7551,12 @@
             <div class="mr-room-main">
               <div class="mr-room-label">Room ${k + 1} <span class="mr-room-guests">· ${escapeHtml(S.guestsLabel(room))}</span></div>
               <div class="mr-room-name">${escapeHtml(cur.name)}${cur.max_occupancy ? ` <span class="mr-room-sleeps">sleeps ${cur.max_occupancy}</span>` : ""}</div>
+              ${(() => {
+                // Room facts from the hotel's catalog: size · view, then beds.
+                const cat = multiRoomCatalog(cur);
+                const meta = catalogRowMetaNoBeds(cat);
+                return `${meta ? `<div class="mr-room-meta">${escapeHtml(meta)}</div>` : ""}${catalogBedsHtml(cat)}`;
+              })()}
               <div class="mr-room-chips">${multiRoomChips(cur)}</div>
             </div>
             <div class="mr-room-price">

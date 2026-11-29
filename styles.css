@@ -9801,3 +9801,5 @@ button.flex-cell:hover { border-color: var(--ink-3); }
 @media (hover: none) {
   .card-photo-nav { opacity: 1; width: 30px; height: 30px; font-size: 20px; }
 }
+.mr-room-meta { font-size: 13px; color: var(--ink-2); }
+.mr-room-main .rv-beds, .mr-room-main .rv-bed-chips { margin: 0; }
