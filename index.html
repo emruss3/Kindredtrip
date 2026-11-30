@@ -60,7 +60,7 @@
 <link rel="preload" as="image" fetchpriority="high" media="(max-width: 720px)"
       href="https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=70" />
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=DM+Sans:wght@400;500;600;700&family=Caveat:wght@600&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=20261129-room-viewer" />
+<link rel="stylesheet" href="/styles.css?v=20261129-location-map" />
 <meta name="kt-build" content="20260520-score-retune" />
 
 <!-- Structured data -->
@@ -6038,6 +6038,10 @@
 
           <section id="trip-location" class="trip-section">
             <h2>Getting there &amp; around</h2>
+            <div id="trip-location-map-wrap" class="trip-map-wrap" hidden>
+              <div id="trip-location-map" class="trip-map" role="region" aria-label="Map of the resort and arrival airport"></div>
+              <div id="trip-location-links" class="trip-map-links"></div>
+            </div>
             ${locFacts.length ? `<ul class="trip-loc-facts">${locFacts.map(f => `<li>${f}</li>`).join("")}</ul>` : `<p class="trip-loc-empty">Location details coming soon.</p>`}
           </section>
 
@@ -6944,6 +6948,68 @@
   }
 
   // Map<roomTypeId, [photoUrl, ...]> from LiteAPI's hotel detail. Used by
+  // ---- Location map (Leaflet + OpenStreetMap, loaded on demand) ----
+  // Resort pin + arrival-airport pin from get_hotel_offers' `location`.
+  // If the map library can't load, the Google Maps links still show.
+  let leafletPromise = null;
+  function loadLeaflet() {
+    if (window.L) return Promise.resolve(window.L);
+    if (leafletPromise) return leafletPromise;
+    leafletPromise = new Promise((resolve, reject) => {
+      const css = document.createElement("link");
+      css.rel = "stylesheet";
+      css.href = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css";
+      document.head.appendChild(css);
+      const js = document.createElement("script");
+      js.src = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js";
+      js.async = true;
+      js.onload = () => (window.L ? resolve(window.L) : reject(new Error("Leaflet missing")));
+      js.onerror = () => { leafletPromise = null; reject(new Error("Leaflet failed to load")); };
+      document.head.appendChild(js);
+    });
+    return leafletPromise;
+  }
+  let tripMap = null;
+  function renderLocationMap(loc, resortName) {
+    const wrap = document.getElementById("trip-location-map-wrap");
+    const el = document.getElementById("trip-location-map");
+    const links = document.getElementById("trip-location-links");
+    if (!wrap || !el || !links) return;
+    if (tripMap) { try { tripMap.remove(); } catch (_) {} tripMap = null; }
+    if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) { wrap.hidden = true; return; }
+    const ap = loc.airport && Number.isFinite(loc.airport.lat) && Number.isFinite(loc.airport.lng) ? loc.airport : null;
+    const q = `${loc.lat},${loc.lng}`;
+    links.innerHTML = `
+      <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Open in Google Maps ↗</a>
+      ${ap ? `<a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(`${ap.lat},${ap.lng}`)}&destination=${encodeURIComponent(q)}" target="_blank" rel="noopener">Directions from ${escapeHtml(ap.iata)} airport ↗</a>` : ""}`;
+    wrap.hidden = false;
+    loadLeaflet().then((L) => {
+      if (!document.body.contains(el)) return;
+      const map = L.map(el, { scrollWheelZoom: false, dragging: !L.Browser.mobile, tap: false, zoomControl: true });
+      tripMap = map;
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+      }).addTo(map);
+      const pin = (cls, label) => L.divIcon({ className: "trip-map-pin " + cls, html: `<span>${label}</span>`, iconSize: [30, 30], iconAnchor: [15, 15] });
+      const resortMarker = L.marker([loc.lat, loc.lng], { icon: pin("resort", "🏝"), title: resortName || "Resort", alt: resortName || "Resort" })
+        .addTo(map).bindTooltip(escapeHtml(resortName || "Resort"), { direction: "top", offset: [0, -16] });
+      if (ap) {
+        L.marker([ap.lat, ap.lng], { icon: pin("airport", "✈"), title: `${ap.iata} airport`, alt: `${ap.iata} airport` })
+          .addTo(map).bindTooltip(escapeHtml(`${ap.iata} · ${ap.name || "Airport"}`), { direction: "top", offset: [0, -16] });
+        L.polyline([[ap.lat, ap.lng], [loc.lat, loc.lng]], { color: "#0D2B45", weight: 2, opacity: 0.7, dashArray: "6 6" }).addTo(map);
+        map.fitBounds(L.latLngBounds([[ap.lat, ap.lng], [loc.lat, loc.lng]]), { padding: [40, 40], maxZoom: 13 });
+      } else {
+        map.setView([loc.lat, loc.lng], 13);
+      }
+      resortMarker.openTooltip();
+      // The section may have been laid out while hidden; re-measure.
+      setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 150);
+    }).catch((e) => {
+      console.warn("[map]", e?.message || e);
+      el.hidden = true; // links stay
+    });
+  }
+
   async function loadRoomOptions(packageId) {
     const section = document.getElementById("room-options-section");
     const grid = document.getElementById("room-options-grid");
@@ -6972,6 +7038,7 @@
       currentModalCatalogRooms = catalogRooms;
       currentModalExpandedRates = new Set();
       renderResortLiteapiContent(data?.resort);
+      renderLocationMap(data?.location, data?.resort?.resort_name);
       // The standalone catalog panel is no longer rendered — catalog
       // rooms are now THE Rooms section, with rate offers grouped under
       // each room as bookable variants.
