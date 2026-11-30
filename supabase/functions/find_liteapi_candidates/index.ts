@@ -7,6 +7,9 @@
 // distance. Nothing is written: an operator reviews the candidates and links
 // the right one by hand.
 //
+// Calls are paced (~350 ms apart) and retried with backoff on HTTP 429, so
+// keep batches small (5 or so) to stay inside the edge function time limit.
+//
 // POST { resort_ids: uuid[] (max 15), radius_m?: number (1000–10000, default
 //        3000), top?: number (1–10, default 6), detail_top?: number (0–3,
 //        default 2) }
@@ -19,7 +22,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const VERSION = "find_liteapi_candidates_v1";
+const VERSION = "find_liteapi_candidates_v2_paced";
 const LITEAPI_BASE = "https://api.liteapi.travel/v3.0";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STOP = new Set(["resort", "resorts", "hotel", "hotels", "spa", "and", "the", "by", "an", "a", "all", "inclusive",
@@ -100,7 +103,18 @@ function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number) {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Paced, with backoff on 429: LiteAPI rate-limits bursts of /data calls.
 async function liteGet(apiKey: string, path: string, params: Record<string, string>) {
+  for (let attempt = 0; ; attempt++) {
+    await sleep(attempt === 0 ? 350 : 2000 * 2 ** (attempt - 1));
+    const res = await liteGetOnce(apiKey, path, params);
+    if (!res.rateLimited || attempt >= 3) return res;
+  }
+}
+
+async function liteGetOnce(apiKey: string, path: string, params: Record<string, string>) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 15000);
   try {
@@ -108,10 +122,10 @@ async function liteGet(apiKey: string, path: string, params: Record<string, stri
       headers: { "X-API-Key": apiKey, Accept: "application/json" }, signal: ctrl.signal,
     });
     const j = await res.json().catch(() => null);
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}: ${JSON.stringify(j?.error ?? j ?? "").slice(0, 160)}`, data: null };
-    return { ok: true, error: null, data: j?.data ?? null };
+    if (!res.ok) return { ok: false, rateLimited: res.status === 429, error: `HTTP ${res.status}: ${JSON.stringify(j?.error ?? j ?? "").slice(0, 160)}`, data: null };
+    return { ok: true, rateLimited: false, error: null, data: j?.data ?? null };
   } catch (e) {
-    return { ok: false, error: String((e as any)?.message ?? e), data: null };
+    return { ok: false, rateLimited: false, error: String((e as any)?.message ?? e), data: null };
   } finally { clearTimeout(t); }
 }
 
